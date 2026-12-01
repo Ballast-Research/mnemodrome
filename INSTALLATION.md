@@ -698,7 +698,7 @@ claude mcp add --transport http mnemodrome http://localhost:8765/mcp \
 }
 ```
 
-**Hooks and scripts** calling `/project-context`, `/validate-reasoning`, or `/validate-prompt` send the same header, for example `curl -H "Authorization: Bearer $MNEMODROME_KEY" ...`.
+**Hooks and scripts** calling `/project-context`, `/select-context`, `/validate-reasoning`, or `/validate-prompt` send the same header, for example `curl -H "Authorization: Bearer $MNEMODROME_KEY" ...`.
 
 **Any other MCP client** that speaks streamable HTTP: configure a custom header `Authorization: Bearer <key>` on the server entry.
 
@@ -716,7 +716,7 @@ claude mcp add --transport http mnemodrome http://localhost:8765/mcp \
 
 ### What is covered
 
-- `/mcp` (streamable HTTP), the SSE endpoints when `MCP_TRANSPORT=sse`, and the hook routes (`/project-context`, `/validate-reasoning`, `/validate-prompt`).
+- `/mcp` (streamable HTTP), the SSE endpoints when `MCP_TRANSPORT=sse`, and the hook routes (`/project-context`, `/select-context`, `/validate-reasoning`, `/validate-prompt`).
 - The stdio transport has no network listener and no keys.
 - Keys travel in clear text over plain HTTP. Across an untrusted network, put a TLS reverse proxy in front of port 8765 (see the nginx example below; proxy `/mcp` with buffering off).
 
@@ -729,7 +729,7 @@ When a request is authenticated, the agent name is recorded:
 
 ### Legacy `MNEMODROME_HOOK_TOKEN` (deprecated)
 
-The old single shared token still works the same way on the hook routes (`/project-context`, `/validate-reasoning`, `/validate-prompt`). In `warn` and `enforce` modes it is accepted on those routes only, as one key named `legacy-hook-token`; it does not authorize `/mcp`. The server logs a deprecation warning at startup. Move each hook client to its own key, then remove the token.
+The old single shared token still works the same way on the hook routes (`/project-context`, `/select-context`, `/validate-reasoning`, `/validate-prompt`). In `warn` and `enforce` modes it is accepted on those routes only, as one key named `legacy-hook-token`; it does not authorize `/mcp`. The server logs a deprecation warning at startup. Move each hook client to its own key, then remove the token.
 
 ## Admin UI and Memory Browser
 

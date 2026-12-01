@@ -7,6 +7,7 @@ Uses process-bound lifecycle with signal handlers for production deployment.
 
 import asyncio
 import functools
+import json
 import os
 import secrets
 import signal
@@ -60,6 +61,12 @@ from src.services.conflict_detection_service import conflict_detection_service
 from src.services.conflict_validation_service import ConflictValidationService
 from src.services.context_formatter import format_context_markdown
 from src.services.context_retrieval_service import get_context_retrieval_service
+from src.services.context_selection_service import (
+    counters as _select_context_counters,
+)
+from src.services.context_selection_service import (
+    select_context as _select_context_impl,
+)
 from src.services.entity_cache import entity_cache
 from src.services.entity_factory import entity_factory
 from src.services.event_log_service import event_log_service
@@ -821,7 +828,12 @@ def _format_project_context_response(
 
 
 # Routes the deprecated MNEMODROME_HOOK_TOKEN is allowed to authenticate.
-HOOK_ROUTE_PATHS = ("/project-context", "/validate-reasoning", "/validate-prompt")
+HOOK_ROUTE_PATHS = (
+    "/project-context",
+    "/select-context",
+    "/validate-reasoning",
+    "/validate-prompt",
+)
 
 
 def _hook_auth_failed(request: Request) -> bool:
@@ -928,6 +940,8 @@ async def handle_health(request: Request) -> Response:
             "mode": _auth_middleware.mode,
             **_auth_middleware.stats.as_dict(),
         }
+        # select_context counters (counts only, never prompt text; #64)
+        health_data["select_context"] = _select_context_counters.as_dict()
 
     return JSONResponse(health_data, status_code=status_code)
 
@@ -998,6 +1012,100 @@ async def handle_project_context(request: Request) -> Response:
     except Exception as e:
         logger.error(f"Project context endpoint failed for '{project}': {e}")
         return JSONResponse({"error": str(e)}, status_code=503)
+
+
+async def _run_select_context(
+    prompt: str,
+    project: str | None = None,
+    budget_chars: int = 1500,
+    session_id: str | None = None,
+    exclude_ids: list[str] | None = None,
+    context_hint: str | None = None,
+) -> dict:
+    """Shared body of the select_context tool and POST /select-context."""
+    from src import config
+
+    try:
+        vector_service = get_vector_service()
+    except Exception:
+        vector_service = None
+    return await _select_context_impl(
+        prompt,
+        vector_service=vector_service,
+        graph_service=neo4j_service if config.SELECT_CONTEXT_GRAPH_EXPANSION else None,
+        project=project,
+        budget_chars=budget_chars,
+        session_id=session_id,
+        exclude_ids=exclude_ids,
+        context_hint=context_hint,
+        min_score=config.SELECT_CONTEXT_MIN_SCORE,
+        timeout_ms=config.SELECT_CONTEXT_TIMEOUT_MS,
+        graph_days=config.SELECT_CONTEXT_GRAPH_DAYS,
+    )
+
+
+@mcp.custom_route("/select-context", methods=["POST"])
+async def handle_select_context(request: Request) -> Response:
+    """Prompt-aware context selection over HTTP (#64, experimental).
+
+    The HTTP twin of the select_context MCP tool, for agent harness hooks.
+
+    Body (application/json):
+        prompt (str, required): the user's message, the query itself
+        context_hint (str): for a short message, the tail of the previous
+            assistant turn (about 500 chars); embedded after the prompt
+        project (str): ranking boost only, never a filter
+        budget_chars (int, default 1500), session_id (str),
+        exclude_ids (list[str]: item ids the client already holds)
+
+    Headers:
+        Authorization: Bearer <agent key or legacy MNEMODROME_HOOK_TOKEN>
+        (or X-Mnemodrome-Key: <agent key>)
+
+    Returns:
+        200 application/json: {items: [{id, kind, text, score, why}], text,
+            content_hash, chars, budget_chars, reason, stats}. Internal
+            failures also answer 200 with empty items and a reason.
+        400 application/json: {"error": ...} for a malformed body
+        401 application/json: {"error": "Unauthorized"}
+    """
+    if _hook_auth_failed(request):
+        return JSONResponse({"error": "Unauthorized"}, status_code=401)
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse({"error": "body must be JSON"}, status_code=400)
+    if not isinstance(body, dict):
+        return JSONResponse({"error": "body must be a JSON object"}, status_code=400)
+    prompt = body.get("prompt")
+    if not isinstance(prompt, str) or not prompt.strip():
+        return JSONResponse({"error": "prompt required"}, status_code=400)
+    exclude_ids = body.get("exclude_ids") or []
+    if not isinstance(exclude_ids, list) or not all(
+        isinstance(i, str) for i in exclude_ids
+    ):
+        return JSONResponse(
+            {"error": "exclude_ids must be a list of strings"}, status_code=400
+        )
+    budget = body.get("budget_chars", 1500)
+    if not isinstance(budget, int) or isinstance(budget, bool):
+        return JSONResponse(
+            {"error": "budget_chars must be an integer"}, status_code=400
+        )
+    context_hint = body.get("context_hint")
+    if context_hint is not None and not isinstance(context_hint, str):
+        return JSONResponse({"error": "context_hint must be a string"}, status_code=400)
+    project = body.get("project")
+    session_id = body.get("session_id")
+    result = await _run_select_context(
+        prompt,
+        project=project if isinstance(project, str) else None,
+        budget_chars=budget,
+        session_id=session_id if isinstance(session_id, str) else None,
+        exclude_ids=exclude_ids,
+        context_hint=context_hint,
+    )
+    return JSONResponse(result)
 
 
 async def startup_health_check() -> bool:
@@ -1110,6 +1218,39 @@ async def startup_health_check() -> bool:
 
     logger.info("✅ Startup health check passed")
     return True
+
+
+@mcp.tool()
+async def select_context(
+    prompt: str,
+    project: str | None = None,
+    budget_chars: int = 1500,
+    session_id: str | None = None,
+    exclude_ids: list[str] | None = None,
+    context_hint: str | None = None,
+) -> str:
+    """Select memory that fits this message, within a character budget (experimental).
+
+    The query is the user's message itself. For a short message ("yes", "A"),
+    pass the tail of the previous assistant turn (about 500 chars) as
+    context_hint: it is embedded after the prompt. project only boosts ranking.
+    Embeds the query once, searches facts, learnings and sessions, expands the
+    graph around the top facts, ranks by relevance, drops items below
+    SELECT_CONTEXT_MIN_SCORE, removes duplicates (at most one session summary)
+    and fits the result in budget_chars. Pass item ids you already hold in
+    exclude_ids. Returns JSON: {items: [{id, kind, text, score, why}], text,
+    content_hash, chars, budget_chars, reason, stats}. Empty items with a
+    reason (for example nothing_above_threshold or timeout) is a normal answer.
+    """
+    result = await _run_select_context(
+        prompt,
+        project=project,
+        budget_chars=budget_chars,
+        session_id=session_id,
+        exclude_ids=exclude_ids,
+        context_hint=context_hint,
+    )
+    return json.dumps(result)
 
 
 @mcp.tool()

@@ -802,6 +802,18 @@ PROJECT_CONTEXT_TEMPORAL_LIMIT = int(os.getenv("PROJECT_CONTEXT_TEMPORAL_LIMIT",
 PROJECT_CONTEXT_SESSIONS_LIMIT = int(os.getenv("PROJECT_CONTEXT_SESSIONS_LIMIT", "3"))
 PROJECT_CONTEXT_LEARNINGS_LIMIT = int(os.getenv("PROJECT_CONTEXT_LEARNINGS_LIMIT", "3"))
 
+# Prompt-aware context selection: select_context tool and POST /select-context
+# (#64, experimental). Cosine scores from the active embedder. The minimum score
+# is calibrated per embedder: scripts/calibrate_select_context.py. The graph day
+# window only limits graph expansion around already-matched facts, never the
+# search itself (the query is the user's message).
+SELECT_CONTEXT_MIN_SCORE = float(os.getenv("SELECT_CONTEXT_MIN_SCORE", "0.55"))
+SELECT_CONTEXT_TIMEOUT_MS = int(os.getenv("SELECT_CONTEXT_TIMEOUT_MS", "2500"))
+SELECT_CONTEXT_GRAPH_EXPANSION = (
+    os.getenv("SELECT_CONTEXT_GRAPH_EXPANSION", "true").lower() == "true"
+)
+SELECT_CONTEXT_GRAPH_DAYS = int(os.getenv("SELECT_CONTEXT_GRAPH_DAYS", "30"))
+
 # Reasoning-Time Knowledge Validation (Feature 028)
 REASONING_VALIDATION_ENABLED = (
     os.getenv("REASONING_VALIDATION_ENABLED", "true").lower() == "true"

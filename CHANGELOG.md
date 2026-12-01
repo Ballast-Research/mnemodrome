@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Prompt-aware context selection** (#64, `experimental`): MCP tool
+  `select_context(prompt, project, budget_chars, session_id, exclude_ids,
+  context_hint)` and HTTP route `POST /select-context` (a hook route: agent
+  key or the deprecated hook token). The query is the user's message itself;
+  for a short message the client may send `context_hint` (the tail of the
+  previous assistant turn), which is embedded after the prompt. `project` is
+  only a ranking boost. Returns `{items: [{id, kind, text, score, why}], text,
+  content_hash, chars, budget_chars, reason, stats}`: ranked, thresholded,
+  deduplicated (at most one session summary) and fitted to `budget_chars`
+  (default 1500); empty `items` with a `reason` (for example
+  `nothing_above_threshold` or `timeout`) is a normal answer. Read-only: no
+  event-log entry, no counter on memories, the prompt is never stored or
+  logged. New environment variables, all `experimental`:
+  `SELECT_CONTEXT_MIN_SCORE` (0.55), `SELECT_CONTEXT_TIMEOUT_MS` (2500),
+  `SELECT_CONTEXT_GRAPH_EXPANSION` (true), `SELECT_CONTEXT_GRAPH_DAYS` (30).
+  `/health` shows `select_context` counters (calls, empty answers, reasons,
+  latency buckets) to a caller with a valid agent key. New read-only script
+  `scripts/calibrate_select_context.py` to choose the minimum score for an
+  embedder. `/project-context` and `load_context` are unchanged.
+
 ## [1.1.0rc1] - 2026-11-25
 
 ### Added

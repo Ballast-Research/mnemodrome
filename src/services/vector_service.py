@@ -1490,6 +1490,7 @@ class VectorService:
         category: str | None = None,
         min_score: float | None = None,
         role: str = ROLE_QUERY,
+        query_vector: list[float] | None = None,
     ) -> list[dict[str, Any]]:
         """
         Search for semantically similar learnings.
@@ -1500,6 +1501,7 @@ class VectorService:
             category: Optional category filter
             min_score: Minimum similarity score
             role: "query" (default) or "document" (dedup: stored text vs stored text)
+            query_vector: Pre-computed embedding of query_text (skips embedding)
 
         Returns:
             List of similar learnings with scores
@@ -1510,7 +1512,7 @@ class VectorService:
         min_score = min_score or self.similarity_threshold
 
         try:
-            query_vector = await self.embed_text(query_text, role)
+            query_vector = query_vector or await self.embed_text(query_text, role)
             if not query_vector:
                 return []
 
@@ -1582,7 +1584,11 @@ class VectorService:
             return []
 
     async def search_similar_sessions(
-        self, query_text: str, limit: int = 5, min_score: float | None = None
+        self,
+        query_text: str,
+        limit: int = 5,
+        min_score: float | None = None,
+        query_vector: list[float] | None = None,
     ) -> list[dict[str, Any]]:
         """
         Search for semantically similar sessions.
@@ -1591,6 +1597,7 @@ class VectorService:
             query_text: Query text
             limit: Maximum results
             min_score: Minimum similarity score
+            query_vector: Pre-computed embedding of query_text (skips embedding)
 
         Returns:
             List of similar sessions with scores
@@ -1601,7 +1608,7 @@ class VectorService:
         min_score = min_score or self.similarity_threshold
 
         try:
-            query_vector = await self.embed_text(query_text)
+            query_vector = query_vector or await self.embed_text(query_text)
             if not query_vector:
                 return []
 
@@ -1641,7 +1648,11 @@ class VectorService:
     FACT_VALIDITY_OVERFETCH = 3
 
     async def search_similar_facts(
-        self, query_text: str, limit: int = 5, min_score: float | None = None
+        self,
+        query_text: str,
+        limit: int = 5,
+        min_score: float | None = None,
+        query_vector: list[float] | None = None,
     ) -> list[dict[str, Any]]:
         """
         Search for semantically similar facts.
@@ -1650,6 +1661,7 @@ class VectorService:
             query_text: Query text
             limit: Maximum results
             min_score: Minimum similarity score
+            query_vector: Pre-computed embedding of query_text (skips embedding)
 
         Returns:
             List of similar facts with scores
@@ -1660,7 +1672,7 @@ class VectorService:
         min_score = min_score or self.similarity_threshold
 
         try:
-            query_vector = await self.embed_text(query_text)
+            query_vector = query_vector or await self.embed_text(query_text)
             if not query_vector:
                 return []
 
