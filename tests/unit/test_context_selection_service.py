@@ -478,6 +478,85 @@ class TestEndpoints:
 
         assert "/select-context" in ms.HOOK_ROUTE_PATHS
 
+    @staticmethod
+    def _auth_app(mode, keys_file="", legacy=""):
+        import src.mcp_server as ms
+
+        ms.mcp._session_manager = None
+        return ms.build_mcp_http_app(
+            "streamable-http",
+            mode=mode,
+            keys_file=keys_file,
+            legacy_token=legacy,
+            exempt_paths=("/health",),
+        )
+
+    def test_route_401_when_hook_token_missing_or_wrong(self):
+        import src.mcp_server as ms
+        from src.services import agent_auth
+
+        legacy = agent_auth.generate_key()
+        vec = FakeVector(facts=[fact(1, "Vault", "STORES", "token", 0.9)])
+        body = {"prompt": "rotate the vault token"}
+        app = self._auth_app("off", legacy=legacy)
+        try:
+            with (
+                patch.object(ms, "MNEMODROME_HOOK_TOKEN", legacy),
+                patch.object(ms, "get_vector_service", lambda: vec),
+                patch("src.config.SELECT_CONTEXT_GRAPH_EXPANSION", False),
+                TestClient(app) as client,
+            ):
+                missing = client.post("/select-context", json=body)
+                wrong = client.post(
+                    "/select-context",
+                    json=body,
+                    headers={"Authorization": "Bearer not-the-token"},
+                )
+                right = client.post(
+                    "/select-context",
+                    json=body,
+                    headers={"Authorization": f"Bearer {legacy}"},
+                )
+        finally:
+            ms.mcp._session_manager = None
+            ms._auth_middleware = None
+        assert missing.status_code == 401
+        assert wrong.status_code == 401
+        assert missing.json() == {"error": "Unauthorized"}
+        assert right.status_code == 200
+        assert vec.embed_calls == 1  # rejected calls never reach selection
+
+    def test_route_401_in_enforce_without_a_valid_key(self, tmp_path):
+        import src.mcp_server as ms
+        from src.services import agent_auth
+
+        keys = tmp_path / "keys.json"
+        key = agent_auth.add_agent(keys, "hooks")
+        legacy = agent_auth.generate_key()
+        vec = FakeVector(facts=[fact(1, "Vault", "STORES", "token", 0.9)])
+        body = {"prompt": "rotate the vault token"}
+        app = self._auth_app("enforce", keys_file=str(keys), legacy=legacy)
+        try:
+            with (
+                patch.object(ms, "MNEMODROME_HOOK_TOKEN", legacy),
+                patch.object(ms, "get_vector_service", lambda: vec),
+                patch("src.config.SELECT_CONTEXT_GRAPH_EXPANSION", False),
+                TestClient(app) as client,
+            ):
+                codes = [
+                    client.post("/select-context", json=body, headers=h).status_code
+                    for h in (
+                        {},
+                        {"Authorization": "Bearer not-a-key"},
+                        {"Authorization": f"Bearer {key}"},
+                        {"Authorization": f"Bearer {legacy}"},
+                    )
+                ]
+        finally:
+            ms.mcp._session_manager = None
+            ms._auth_middleware = None
+        assert codes == [401, 401, 200, 200]
+
     def test_mcp_tool_returns_json(self):
         import src.mcp_server as ms
 
