@@ -275,6 +275,7 @@ One `docker compose up` gives any AI agent a complete cognitive layer.
 
 **Retrieve**
 - `load_context`: temporal context with entity-aware filtering
+- `select_context` (experimental): memory that fits one user message, ranked and fitted to a character budget; empty when nothing fits. Also `POST /select-context` for agent harness hooks
 - `load_context_cascade`: multi-layer retrieval across all 6 layers
 - `semantic_search`: vector similarity search
 - `query_patterns`: cross-session pattern intelligence
@@ -347,6 +348,8 @@ Each backing store can be swapped independently:
 | Embeddings | Ollama (nomic-embed-text) | In-process ONNX `local-onnx` (experimental), any OpenAI-compatible `/v1/embeddings` endpoint |
 
 SQLite serializes writes and is ideal for a single user or a few agents. For simultaneous multi-agent or team deployments (multiple MCP clients writing events at once) switch to PostgreSQL for parallel writes without write-lock contention: set `EVENT_LOG_BACKEND=postgres` and start with `docker compose --profile postgres up`.
+
+**Prompt-aware context selection** (`select_context`, experimental): `SELECT_CONTEXT_MIN_SCORE` (0.55; calibrate for your embedder with `scripts/calibrate_select_context.py`), `SELECT_CONTEXT_TIMEOUT_MS` (2500), `SELECT_CONTEXT_GRAPH_EXPANSION` (true), `SELECT_CONTEXT_GRAPH_DAYS` (30).
 
 **See [.env.example](.env.example) for all configuration options.**
 
